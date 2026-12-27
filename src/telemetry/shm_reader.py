@@ -78,12 +78,7 @@ class UnsupportedPlatformError(TelemetrySourceError):
 
 
 class _MappedView:  # pragma: no cover - Windows-only mapped view
-    """Read-only, seekable view over a ``MapViewOfFile`` pointer.
-
-    Exposes the minimal ``seek`` / ``read`` / ``close`` surface the reader needs.
-    Reads copy bytes out of the mapping, so callers never retain a live pointer
-    into shared memory.
-    """
+    """Read-only, seekable view over a MapViewOfFile pointer."""
 
     def __init__(self, handle: int, address: int, size: int) -> None:
         self._handle: int | None = handle
@@ -92,31 +87,37 @@ class _MappedView:  # pragma: no cover - Windows-only mapped view
         self._pos = 0
 
     def seek(self, pos: int) -> int:
-        self._pos = pos
-        return pos
+        self._pos = max(0, min(pos, self._size))
+        return self._pos
 
     def read(self, size: int) -> bytes:
         import ctypes
 
         if self._address is None:
             raise TelemetrySourceError("read from a closed shared-memory view")
+
         count = max(0, min(size, self._size - self._pos))
         data = ctypes.string_at(self._address + self._pos, count)
         self._pos += count
         return data
 
     def close(self) -> None:
-        if sys.platform != "win32":  # pragma: no cover - never constructed off Windows
+        if sys.platform != "win32":
             return
+
         import ctypes
 
         if self._address is not None:
-            ctypes.windll.kernel32.UnmapViewOfFile(ctypes.c_void_p(self._address))
+            ctypes.windll.kernel32.UnmapViewOfFile(
+                ctypes.c_void_p(self._address)
+            )
             self._address = None
-        if self._handle is not None:
-            ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(self._handle))
-            self._handle = None
 
+        if self._handle is not None:
+            ctypes.windll.kernel32.CloseHandle(
+                ctypes.c_void_p(self._handle)
+            )
+            self._handle = None
 
 def open_windows_shared_memory(name: str, size: int) -> ReadableBuffer:  # pragma: no cover
     """Open an *existing* Windows named shared-memory region for reading.
@@ -165,6 +166,7 @@ def open_windows_shared_memory(name: str, size: int) -> ReadableBuffer:  # pragm
     return _MappedView(int(handle), int(address), size)
 
 
+
 class SharedMemoryTelemetrySource(TelemetrySource):
     """Read live telemetry from Assetto Corsa's shared-memory pages."""
 
@@ -181,48 +183,133 @@ class SharedMemoryTelemetrySource(TelemetrySource):
         self._static_map: ReadableBuffer | None = None
         self._static: ACStaticInfo | None = None
 
+        self._reset_diagnostics()
+
+    def _reset_diagnostics(self) -> None:
+        self._total_reads = 0
+        self._unique_packets = 0
+        self._duplicate_packets = 0
+        self._last_packet_id: int | None = None
+        self._first_packet_time: float | None = None
+        self._last_packet_time: float | None = None
+
+    @property
+    def total_reads(self) -> int:
+        return self._total_reads
+
+    @property
+    def unique_packets(self) -> int:
+        return self._unique_packets
+
+    @property
+    def duplicate_packets(self) -> int:
+        return self._duplicate_packets
+
+    @property
+    def observed_hz(self) -> float:
+        if (
+            self._unique_packets < 2
+            or self._first_packet_time is None
+            or self._last_packet_time is None
+        ):
+            return 0.0
+
+        elapsed = self._last_packet_time - self._first_packet_time
+        if elapsed <= 0:
+            return 0.0
+
+        return (self._unique_packets - 1) / elapsed
+
     def connect(self) -> ACStaticInfo:
+        self.close()
+        self._reset_diagnostics()
+
         try:
             self._physics_map = self._opener(PHYSICS_MAP_NAME, PHYSICS_SIZE)
             self._graphics_map = self._opener(GRAPHICS_MAP_NAME, GRAPHICS_SIZE)
             self._static_map = self._opener(STATIC_MAP_NAME, STATIC_SIZE)
-            raw_static = self._read_struct(self._static_map, SPageFileStatic, STATIC_SIZE)
+
+            raw_static = self._read_struct(
+                self._static_map, SPageFileStatic, STATIC_SIZE
+            )
             self._static = static_from_struct(raw_static)
+
         except Exception:
-            # Never leak partially-opened maps if a later open or read fails.
             self.close()
             raise
+
         return self._static
 
     def read_frame(self) -> TelemetryFrame:
-        if self._physics_map is None or self._graphics_map is None or self._static is None:
-            raise SourceNotConnectedError("call connect() before read_frame()")
-        # The static page only changes on session load, so it is read once in
-        # connect() and reused here rather than re-parsed every frame.
-        physics = self._read_struct(self._physics_map, SPageFilePhysics, PHYSICS_SIZE)
-        graphics = self._read_struct(self._graphics_map, SPageFileGraphic, GRAPHICS_SIZE)
+        if (
+            self._physics_map is None
+            or self._graphics_map is None
+            or self._static is None
+        ):
+            raise SourceNotConnectedError(
+                "call connect() before read_frame()"
+            )
+
+        physics = self._read_struct(
+            self._physics_map, SPageFilePhysics, PHYSICS_SIZE
+        )
+        graphics = self._read_struct(
+            self._graphics_map, SPageFileGraphic, GRAPHICS_SIZE
+        )
+
+        timestamp = self._clock()
+
+        physics_model = physics_from_struct(physics)
+        graphics_model = graphics_from_struct(graphics)
+
+        packet_id = int(physics.packetId)
+        self._total_reads += 1
+
+        if packet_id == self._last_packet_id:
+            self._duplicate_packets += 1
+        else:
+            self._unique_packets += 1
+            self._last_packet_id = packet_id
+
+            if self._first_packet_time is None:
+                self._first_packet_time = timestamp
+
+            self._last_packet_time = timestamp
+
         return TelemetryFrame(
-            timestamp=self._clock(),
-            physics=physics_from_struct(physics),
-            graphics=graphics_from_struct(graphics),
+            timestamp=timestamp,
+            physics=physics_model,
+            graphics=graphics_model,
             static_info=self._static,
         )
 
     def close(self) -> None:
-        for buffer in (self._physics_map, self._graphics_map, self._static_map):
+        for buffer in (
+            self._physics_map,
+            self._graphics_map,
+            self._static_map,
+        ):
             if buffer is not None:
                 buffer.close()
+
         self._physics_map = None
         self._graphics_map = None
         self._static_map = None
+        self._static = None
 
-    # -- Internal helpers --------------------------------------------------
     @staticmethod
-    def _read_struct(buffer: ReadableBuffer, struct_type: type[_S], size: int) -> _S:
+    def _read_struct(
+        buffer: ReadableBuffer,
+        struct_type: type[_S],
+        size: int,
+    ) -> _S:
         buffer.seek(0)
         data = buffer.read(size)
-        if len(data) < size:
+
+        if len(data) != size:
             raise TelemetrySourceError(
-                f"short read from shared memory: expected {size} bytes, got {len(data)}"
+                f"short read from shared memory: expected {size} bytes, "
+                f"got {len(data)}"
             )
+
         return struct_type.from_buffer_copy(data)

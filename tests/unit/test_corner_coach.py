@@ -1,4 +1,4 @@
-"""Tests for the corner coach."""
+﻿"""Tests for the corner coach."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ def test_post_corner_feedback_on_exit() -> None:
     # Enter T1.
     msgs = coach.process(position=0.15, speed_kmh=100, elapsed_s=15.0, timestamp=1.0)
     assert msgs == []
-    # Exit T1 — elapsed much longer than reference -> lost time.
-    msgs = coach.process(position=0.25, speed_kmh=150, elapsed_s=30.0, timestamp=2.0)
+    # Exit T1 â€” elapsed much longer than reference -> lost time.
+    msgs = coach.process(position=0.25, speed_kmh=150, elapsed_s=30.0, timestamp=16.0)
     assert len(msgs) == 1
     assert "T1" in msgs[0].text
     assert "lost" in msgs[0].text
@@ -39,7 +39,7 @@ def test_no_feedback_within_threshold() -> None:
     coach.set_reference(_linear_trace())
     coach.process(position=0.15, speed_kmh=100, elapsed_s=15.0, timestamp=1.0)
     # Exit with a delta below threshold -> no message.
-    msgs = coach.process(position=0.25, speed_kmh=150, elapsed_s=20.1, timestamp=2.0)
+    msgs = coach.process(position=0.25, speed_kmh=150, elapsed_s=20.1, timestamp=11.1)
     assert msgs == []
 
 
@@ -58,3 +58,4 @@ def test_no_coaching_without_reference() -> None:
     coach = CornerCoach(_TRACK)
     msgs = coach.process(position=0.15, speed_kmh=100, elapsed_s=15.0, timestamp=1.0)
     assert msgs == []
+

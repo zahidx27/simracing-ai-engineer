@@ -148,4 +148,88 @@ def test_connect_propagates_unavailable_and_closes_maps() -> None:
     with pytest.raises(SharedMemoryUnavailableError):
         source.connect()
     assert physics_buffer.was_closed is True
+class _MutableBuffer:
+    """In-memory shared-memory page whose contents can be updated."""
 
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.position = 0
+
+    def seek(self, pos: int) -> None:
+        self.position = pos
+
+    def read(self, size: int) -> bytes:
+        result = self.data[self.position:self.position + size]
+        self.position += len(result)
+        return result
+
+    def close(self) -> None:
+        pass
+
+    def update(self, data: bytes) -> None:
+        self.data = data
+
+
+def test_packet_diagnostics_count_unique_and_duplicate_packets() -> None:
+    physics = SPageFilePhysics()
+    graphics = SPageFileGraphic()
+    static = SPageFileStatic()
+
+    buffers = {
+        PHYSICS_MAP_NAME: _MutableBuffer(bytes(physics)),
+        GRAPHICS_MAP_NAME: _MutableBuffer(bytes(graphics)),
+        STATIC_MAP_NAME: _MutableBuffer(bytes(static)),
+    }
+
+    now = [0.0]
+
+    source = SharedMemoryTelemetrySource(
+        opener=lambda name, size: buffers[name],
+        clock=lambda: now[0],
+    )
+    source.connect()
+
+    # First packet.
+    physics.packetId = 1
+    buffers[PHYSICS_MAP_NAME].update(bytes(physics))
+    source.read_frame()
+
+    # Same packet, polled again.
+    now[0] = 1 / 60
+    source.read_frame()
+
+    # New packet.
+    physics.packetId = 2
+    buffers[PHYSICS_MAP_NAME].update(bytes(physics))
+    now[0] = 2 / 60
+    source.read_frame()
+
+    assert source.total_reads == 3
+    assert source.unique_packets == 2
+    assert source.duplicate_packets == 1
+    assert source.observed_hz == pytest.approx(30.0)
+
+
+def test_packet_diagnostics_reset_on_reconnect() -> None:
+    def opener(name: str, size: int) -> io.BytesIO:
+        if name == PHYSICS_MAP_NAME:
+            return io.BytesIO(bytes(SPageFilePhysics()))
+        if name == GRAPHICS_MAP_NAME:
+            return io.BytesIO(bytes(SPageFileGraphic()))
+        if name == STATIC_MAP_NAME:
+            return io.BytesIO(bytes(SPageFileStatic()))
+        raise AssertionError(f"Unexpected map: {name}")
+
+    source = SharedMemoryTelemetrySource(opener=opener)
+
+    source.connect()
+    source.read_frame()
+
+    assert source.total_reads == 1
+
+    source.connect()
+
+    assert source.total_reads == 0
+    assert source.unique_packets == 0
+    assert source.duplicate_packets == 0
+    assert source.observed_hz == 0.0

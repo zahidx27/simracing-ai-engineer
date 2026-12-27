@@ -89,3 +89,7 @@ Thumbs.db
 .docker-data/
 influxdb-data/
 ollama-data/
+
+# Local TTS models and generated audio
+models/
+test_voice.py

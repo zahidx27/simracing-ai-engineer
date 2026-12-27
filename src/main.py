@@ -1,10 +1,11 @@
+from __future__ import annotations
 """Application entry point and command-line interface.
 
 Phase 0 provides the CLI skeleton and an environment ``doctor`` command. The
 real-time telemetry orchestration is wired in from Phase 1 onwards.
 """
 
-from __future__ import annotations
+from src.voice.speaker import SpeechWorker
 
 import asyncio
 import time
@@ -105,11 +106,11 @@ def run(
         False, "--mock", help="Use simulated telemetry instead of a live session."
     ),
     voice: bool = typer.Option(
-        False, "--voice", help="Enable the bidirectional voice assistant."
-    ),
+        False, "--voice", help="Enable spoken race-engineer coaching (TTS only)."
+        ),
     host: str = typer.Option("127.0.0.1", "--host", help="Dashboard bind address."),
     port: int = typer.Option(8000, "--port", help="Dashboard port."),
-) -> None:
+    ) -> None:
     """Start the engineer: capture telemetry and serve the live dashboard.
 
     Connects a telemetry source (live or ``--mock``), fans frames out to the web
@@ -120,8 +121,6 @@ def run(
     configure_logging(settings.app.log_level)
     log = get_logger("run")
 
-    if voice:
-        log.warning("voice-not-implemented", note="voice arrives in Phase 6")
 
     source: TelemetrySource = (
         MockTelemetrySource() if mock else SharedMemoryTelemetrySource()
@@ -130,7 +129,32 @@ def run(
     state = DashboardState()
 
     async def producer() -> None:
-        await _capture_and_analyze(source, hub, state, hz=settings.app.telemetry_poll_hz)
+        speaker = None
+
+        if voice:
+            model_path = Path("models/piper/en_US-lessac-medium.onnx")
+
+            if not model_path.is_file():
+                raise FileNotFoundError(
+                        f"Piper voice model not found: {model_path}"
+                        )
+
+            speaker = SpeechWorker(model_path)
+            await speaker.start()
+            log.info("voice-started", model=str(model_path))
+
+        try:
+            await _capture_and_analyze(
+                    source,
+                    hub,
+                    state,
+                    hz=settings.app.telemetry_poll_hz,
+                    speaker=speaker,
+                    )
+        finally:
+            if speaker is not None:
+                await speaker.close()
+                log.info("voice-stopped")
 
     app_instance = create_app(hub, state, producer=producer)
     log.info(
@@ -196,12 +220,13 @@ async def _connect_when_ready(  # pragma: no cover - integration entry point
             await asyncio.sleep(poll_seconds)
 
 
-async def _capture_and_analyze(  # pragma: no cover - integration entry point
+async def _capture_and_analyze(
     source: TelemetrySource,
     hub: TelemetryHub,
     state: DashboardState,
     *,
     hz: int,
+    speaker: SpeechWorker | None = None,
 ) -> None:
     """Connect, load track + map, and stream the session's events to the hub."""
     static = await _connect_when_ready(source)
@@ -253,6 +278,7 @@ async def _capture_and_analyze(  # pragma: no cover - integration entry point
                 session_id=session.id,
                 recorder=recorder,
                 best_ever_ms=best_ever_ms,
+                speaker=speaker,
             )
             log.info("recording-complete", rows=recorder.rows_written)
 

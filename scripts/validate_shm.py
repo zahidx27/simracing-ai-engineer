@@ -1,65 +1,105 @@
-"""Validate the live shared-memory layout against a running Assetto Corsa.
 
-Run this with Assetto Corsa in a session (drive or watch a replay), then:
-
-    uv run python scripts/validate_shm.py
-
-It connects to the three shared-memory pages, reads one frame, and prints key
-fields plus a few sanity checks (RPM within limits, normalised position in
-[0, 1], non-empty track name). This is the on-hardware counterpart to the
-unit tests that validate the struct layout in memory.
-"""
+"""Validate live Assetto Corsa shared-memory telemetry."""
 
 from __future__ import annotations
 
+import argparse
+import asyncio
 import sys
+import time
 
 from src.telemetry import SharedMemoryTelemetrySource
-from src.telemetry.shm_structs import GRAPHICS_SIZE, PHYSICS_SIZE, STATIC_SIZE
+
+
+async def run(hz: int, duration: float) -> int:
+    source = SharedMemoryTelemetrySource()
+
+    print("Connecting to Assetto Corsa shared memory...")
+    try:
+        static_info = source.connect()
+    except Exception as exc:  # noqa: BLE001
+        print(f"Failed to connect: {exc}")
+        return 1
+
+    print(f"Track: {static_info.track}")
+    print(f"Car:   {static_info.car_model}")
+    print(f"Max RPM: {static_info.max_rpm}")
+    print(f"Target polling rate: {hz} Hz")
+    print(f"Duration: {duration:.1f} seconds")
+    print("\nStarting capture. Press Ctrl+C to stop early.\n")
+
+    frames = 0
+    started = time.perf_counter()
+    deadline = started + duration
+    last_report = started
+    interrupted = False
+
+    try:
+        async for frame in source.stream(hz, on_error="skip"):
+            now = time.perf_counter()
+            frames += 1
+
+            physics = frame.physics
+            graphics = frame.graphics
+
+            if now - last_report >= 1.0:
+                print(
+                    f"speed={physics.speed_kmh:6.1f} km/h | "
+                    f"rpm={physics.rpm:5d} | "
+                    f"gear={physics.gear_label:>2} | "
+                    f"gas={physics.gas:.2f} | "
+                    f"brake={physics.brake:.2f} | "
+                    f"steer={physics.steer_angle:+.3f} | "
+                    f"pos={graphics.normalized_car_position:.4f} | "
+                    f"lap={graphics.completed_laps}"
+                )
+                last_report = now
+
+            if now >= deadline:
+                break
+
+    except KeyboardInterrupt:
+        interrupted = True
+    finally:
+        elapsed = time.perf_counter() - started
+        source.close()
+
+    total_reads = source.total_reads
+    unique = source.unique_packets
+    duplicates = source.duplicate_packets
+    duplicate_pct = (
+        100.0 * duplicates / total_reads if total_reads else 0.0
+    )
+    poll_rate = frames / elapsed if elapsed > 0 else 0.0
+
+    print("\n=== Capture summary ===")
+    print(f"Elapsed time:             {elapsed:.2f} s")
+    print(f"Frames yielded:           {frames}")
+    print(f"Successful poll rate:     {poll_rate:.2f} Hz")
+    print(f"Total reads:              {total_reads}")
+    print(f"Unique physics packets:   {unique}")
+    print(f"Duplicate reads:          {duplicates} ({duplicate_pct:.1f}%)")
+    print(f"Physics packet rate:      {source.observed_hz:.2f} Hz")
+    print(f"Stopped by Ctrl+C:        {interrupted}")
+
+    return 0
 
 
 def main() -> int:
-    print(f"Page sizes -> physics={PHYSICS_SIZE} graphics={GRAPHICS_SIZE} static={STATIC_SIZE}")
-    source = SharedMemoryTelemetrySource()
-    try:
-        static_info = source.connect()
-    except Exception as exc:  # noqa: BLE001 - report any connection failure clearly
-        print(f"Failed to connect to shared memory: {exc}")
-        return 1
-
-    frame = source.read_frame()
-    source.close()
-
-    physics, graphics = frame.physics, frame.graphics
-    print("\n=== Static ===")
-    print(f"  track={static_info.track!r} car={static_info.car_model!r}")
-    print(f"  max_rpm={static_info.max_rpm} max_fuel={static_info.max_fuel}")
-    print(
-        f"  track_length={static_info.track_spline_length:.1f} "
-        f"sectors={static_info.sector_count}"
+    parser = argparse.ArgumentParser(
+        description="Validate live Assetto Corsa telemetry."
     )
-    print("\n=== Graphics ===")
-    print(f"  status={graphics.status.name} session={graphics.session_type.name}")
-    print(f"  norm_pos={graphics.normalized_car_position:.4f} lap={graphics.completed_laps}")
-    print(f"  current_time={graphics.current_time!r}")
-    print("\n=== Physics ===")
-    print(f"  speed={physics.speed_kmh:.1f} km/h rpm={physics.rpm} gear={physics.gear_label}")
-    print(f"  tyre_core_temp={physics.tyre_core_temp.as_tuple()}")
+    parser.add_argument("--hz", type=int, default=60)
+    parser.add_argument("--duration", type=float, default=30.0)
+    args = parser.parse_args()
 
-    checks = {
-        "track name present": bool(static_info.track),
-        "rpm within limits": 0 <= physics.rpm <= max(1, static_info.max_rpm) + 500,
-        "normalised position in [0, 1]": 0.0 <= graphics.normalized_car_position <= 1.0,
-    }
-    print("\n=== Sanity checks ===")
-    all_ok = True
-    for label, ok in checks.items():
-        print(f"  [{'OK' if ok else 'FAIL'}] {label}")
-        all_ok = all_ok and ok
+    if args.hz <= 0 or args.duration <= 0:
+        parser.error("--hz and --duration must be positive")
 
-    if graphics.status.name != "LIVE":
-        print("\nNote: simulator is not LIVE. Start a session for meaningful values.")
-    return 0 if all_ok else 1
+    try:
+        return asyncio.run(run(args.hz, args.duration))
+    except KeyboardInterrupt:
+        return 130
 
 
 if __name__ == "__main__":

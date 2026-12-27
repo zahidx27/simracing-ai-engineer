@@ -7,6 +7,7 @@ closing the source.
 """
 
 from __future__ import annotations
+from src.voice.speaker import SpeechWorker
 
 import asyncio
 from typing import Any
@@ -58,9 +59,13 @@ def _should_deliver(
 
 
 async def _publish_ai_advice(
-    advisor: RaceEngineerAdvisor, report: LapReport, track: TrackInfo, hub: TelemetryHub
+    advisor: RaceEngineerAdvisor,
+    report: LapReport,
+    track: TrackInfo,
+    hub: TelemetryHub,
+    speaker: SpeechWorker | None = None,
 ) -> None:
-    """Ask the advisor (LLM with heuristic fallback) and publish an advice event."""
+    """Ask the advisor and publish advice, including spoken delivery."""
     advice = await advisor.advise(
         lap=report.lap,
         track=track,
@@ -68,13 +73,18 @@ async def _publish_ai_advice(
         tyre_report=report.tyre_report,
         engine_alerts=list(report.engine_alerts),
     )
-    hub.publish(
-        {
-            "type": "advice",
-            "lap": report.lap.lap_number,
-            "messages": [rec.message for rec in advice],
-        }
-    )
+
+    messages = [rec.message for rec in advice]
+
+    hub.publish({
+        "type": "advice",
+        "lap": report.lap.lap_number,
+        "messages": messages,
+    })
+
+    if speaker is not None:
+        for message in messages:
+            speaker.speak(message)
 
 
 async def run_session(
@@ -93,6 +103,7 @@ async def run_session(
     max_frames: int | None = None,
     telemetry_every: int = 1,
     best_ever_ms: int | None = None,
+    speaker: SpeechWorker | None = None,
 ) -> int:
     """Stream a connected session, broadcasting analysis events to the hub.
 
@@ -172,6 +183,10 @@ async def run_session(
                     "text": delivered.text,
                     "corner": delivered.corner,
                 })
+
+                if speaker is not None:
+                    speaker.speak(delivered.text)
+
                 messages_this_lap += 1
 
             if frames % telemetry_every == 0:
@@ -224,7 +239,7 @@ async def run_session(
                     await store.record_lap(session_id, report.lap)
                 if advisor is not None:
                     task = asyncio.create_task(
-                        _publish_ai_advice(advisor, report, track, hub)
+                        _publish_ai_advice(advisor, report, track, hub, speaker)
                     )
                     advice_tasks.add(task)
                     task.add_done_callback(advice_tasks.discard)
