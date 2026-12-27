@@ -1,0 +1,130 @@
+
+"""Geometric features derived from an Assetto Corsa AI racing line."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from src.knowledge.ai_line import AILine
+
+
+@dataclass(frozen=True, slots=True)
+class TrackGeometryPoint:
+    """Geometric properties at one AI-line waypoint."""
+
+    index: int
+    distance_m: float
+    x: float
+    elevation_m: float
+    z: float
+    heading_rad: float
+    curvature_per_m: float
+    elevation_gradient: float
+    width_left_m: float
+    width_right_m: float
+
+    @property
+    def width_total_m(self) -> float:
+        return self.width_left_m + self.width_right_m
+
+
+@dataclass(frozen=True, slots=True)
+class TrackGeometry:
+    """Derived geometry for one closed racing line."""
+
+    points: tuple[TrackGeometryPoint, ...]
+    length_m: float
+
+    @property
+    def waypoint_count(self) -> int:
+        return len(self.points)
+
+
+def _horizontal_distance(a, b) -> float:
+    return math.hypot(b.x - a.x, b.z - a.z)
+
+
+def derive_track_geometry(line: AILine) -> TrackGeometry:
+    """Derive heading, signed curvature, elevation and width.
+
+    Coordinate convention:
+      X/Z: horizontal track plane
+      Y: elevation
+
+    Positive curvature means a counter-clockwise turn in the X/Z plane.
+    All calculations use cyclic neighbours to handle the lap seam.
+    """
+    waypoints = line.waypoints
+    count = len(waypoints)
+
+    if count < 3:
+        raise ValueError("at least three waypoints are required")
+
+    # Horizontal segment lengths, including the final-to-first segment.
+    segment_lengths = tuple(
+        _horizontal_distance(waypoints[i], waypoints[(i + 1) % count])
+        for i in range(count)
+    )
+
+    if any(length <= 1e-9 for length in segment_lengths):
+        raise ValueError("AI line contains duplicate consecutive positions")
+
+    track_length = sum(segment_lengths)
+    points: list[TrackGeometryPoint] = []
+
+    for i, current in enumerate(waypoints):
+        previous = waypoints[(i - 1) % count]
+        following = waypoints[(i + 1) % count]
+
+        ds_previous = segment_lengths[(i - 1) % count]
+        ds_next = segment_lengths[i]
+
+        # Tangent direction, using the two neighbouring waypoints.
+        dx = following.x - previous.x
+        dz = following.z - previous.z
+        heading = math.atan2(dz, dx)
+
+        # Signed curvature from the circumcircle through three points.
+        ax = current.x - previous.x
+        az = current.z - previous.z
+        bx = following.x - current.x
+        bz = following.z - current.z
+
+        cross = ax * bz - az * bx
+        curvature = (
+            2.0 * cross
+            / (
+                ds_previous
+                * ds_next
+                * _horizontal_distance(previous, following)
+            )
+            if _horizontal_distance(previous, following) > 1e-9
+            else 0.0
+        )
+
+        # Elevation gradient along horizontal distance.
+        elevation_gradient = (
+            following.y - previous.y
+        ) / (ds_previous + ds_next)
+
+        points.append(
+            TrackGeometryPoint(
+                index=i,
+                distance_m=current.distance,
+                x=current.x,
+                elevation_m=current.y,
+                z=current.z,
+                heading_rad=heading,
+                curvature_per_m=curvature,
+                elevation_gradient=elevation_gradient,
+                width_left_m=current.side_left,
+                width_right_m=current.side_right,
+            )
+        )
+
+    return TrackGeometry(
+        points=tuple(points),
+        length_m=track_length,
+    )
+
