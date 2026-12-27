@@ -7,7 +7,6 @@ closing the source.
 """
 
 from __future__ import annotations
-from src.voice.speaker import SpeechWorker
 
 import asyncio
 from typing import Any
@@ -20,6 +19,7 @@ from src.dashboard.serialization import lap_event, session_event, telemetry_even
 from src.dashboard.state import DashboardState
 from src.knowledge.models import TrackInfo
 from src.processing.corner_coach import CornerCoach
+from src.processing.feature_extractor import FeatureExtractor
 from src.processing.message_queue import MessagePriority, MessageQueue, PriorityMessage
 from src.storage.session_recorder import SessionRecorder
 from src.storage.sqlite_client import SqliteStore
@@ -31,6 +31,7 @@ from src.strategy.tyre_strategy import TyreStrategy
 from src.telemetry.models import ACStaticInfo
 from src.telemetry.shm_structs import ACSessionType
 from src.telemetry.source import TelemetrySource
+from src.voice.speaker import SpeechWorker
 
 
 def _mode_event(session_type: ACSessionType) -> dict[str, Any]:
@@ -139,6 +140,7 @@ async def run_session(
     fuel = FuelStrategy()
     tyres = TyreStrategy()
     coach = CornerCoach(track)
+    feature_extractor = FeatureExtractor()
     msg_queue = MessageQueue(cooldown_s=6.0)
 
     # Engineer mode: Practice/Qualify/Race personality + per-lap message budget.
@@ -150,6 +152,7 @@ async def run_session(
     frames = 0
     try:
         async for frame in source.stream(hz, max_frames=max_frames, on_error="skip"):
+            features = feature_extractor.extract(frame)
             report = pipeline.process(frame)
             delta = pipeline.live_delta(frame)
             frames += 1
@@ -190,7 +193,9 @@ async def run_session(
                 messages_this_lap += 1
 
             if frames % telemetry_every == 0:
-                hub.publish(telemetry_event(frame, delta=delta))
+                hub.publish(
+                    telemetry_event(frame, delta=delta, features=features)
+                )
             if recorder is not None:
                 recorder.write(frame, delta=delta)
             if report is not None:

@@ -15,6 +15,7 @@ from typing import Any
 
 from src.analysis.pipeline import LapReport
 from src.knowledge.models import TrackInfo
+from src.processing.features import DrivingFeatures
 from src.telemetry.models import TelemetryFrame
 
 
@@ -53,11 +54,16 @@ def session_event(
     }
 
 
-def telemetry_event(frame: TelemetryFrame, *, delta: float | None = None) -> dict[str, Any]:
+def telemetry_event(
+    frame: TelemetryFrame,
+    *,
+    delta: float | None = None,
+    features: DrivingFeatures | None = None,
+) -> dict[str, Any]:
     """Build the ``telemetry`` envelope for a single frame."""
     physics = frame.physics
     graphics = frame.graphics
-    return {
+    event = {
         "type": "telemetry",
         "t": round(frame.timestamp, 3),
         "speed_kmh": round(physics.speed_kmh, 1),
@@ -84,7 +90,37 @@ def telemetry_event(frame: TelemetryFrame, *, delta: float | None = None) -> dic
         "session": graphics.session_type.name,
     }
 
+    if features is not None:
+        event["features"] = {
+            "speed_mps": round(features.speed_mps, 3),
+            "sample_interval_s": (
+                round(features.sample_interval_s, 5)
+                if features.sample_interval_s is not None
+                else None
+            ),
+            "throttle_rate_per_s": (
+                round(features.throttle_rate_per_s, 3)
+                if features.throttle_rate_per_s is not None
+                else None
+            ),
+            "brake_rate_per_s": (
+                round(features.brake_rate_per_s, 3)
+                if features.brake_rate_per_s is not None
+                else None
+            ),
+            "steering_rate_native_per_s": (
+                round(features.steering_rate_per_s, 3)
+                if features.steering_rate_per_s is not None
+                else None
+            ),
+            "lap_position_rate_per_s": (
+                round(features.lap_position_rate_per_s, 5)
+                if features.lap_position_rate_per_s is not None
+                else None
+            ),
+        }
 
+    return event
 def lap_event(report: LapReport) -> dict[str, Any]:
     """Build the ``lap`` envelope for a completed lap report."""
     return {
