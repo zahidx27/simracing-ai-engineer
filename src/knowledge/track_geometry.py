@@ -23,6 +23,7 @@ class TrackGeometryPoint:
     elevation_gradient: float
     width_left_m: float
     width_right_m: float
+    ai_distance_m: float
 
     @property
     def width_total_m(self) -> float:
@@ -71,6 +72,12 @@ def derive_track_geometry(line: AILine) -> TrackGeometry:
         raise ValueError("AI line contains duplicate consecutive positions")
 
     track_length = sum(segment_lengths)
+    cumulative_distances = [0.0]
+
+    for length in segment_lengths[:-1]:
+        cumulative_distances.append(
+            cumulative_distances[-1] + length
+        )
     points: list[TrackGeometryPoint] = []
 
     for i, current in enumerate(waypoints):
@@ -111,7 +118,8 @@ def derive_track_geometry(line: AILine) -> TrackGeometry:
         points.append(
             TrackGeometryPoint(
                 index=i,
-                distance_m=current.distance,
+                distance_m=cumulative_distances[i],
+                ai_distance_m=current.distance,
                 x=current.x,
                 elevation_m=current.y,
                 z=current.z,

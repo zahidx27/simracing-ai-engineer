@@ -190,3 +190,22 @@ def test_curvature_is_continuous_across_circle_seam():
 
     assert curvatures[-1] == pytest.approx(curvatures[0], rel=1e-6)
 
+def test_point_distance_uses_cumulative_horizontal_distance():
+    waypoints = [
+        make_waypoint(0, 0, 0, 0),
+        make_waypoint(1, 10, 0, 11),
+        make_waypoint(2, 10, 10, 22),
+        make_waypoint(3, 0, 10, 33),
+    ]
+
+    geometry = derive_track_geometry(make_line(waypoints))
+
+    assert [
+        point.distance_m for point in geometry.points
+    ] == pytest.approx([0.0, 10.0, 20.0, 30.0])
+
+    assert [
+        point.ai_distance_m for point in geometry.points
+    ] == pytest.approx([0.0, 11.0, 22.0, 33.0])
+
+    assert geometry.length_m == pytest.approx(40.0)
