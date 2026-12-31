@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-
+from bisect import bisect_right
 from src.knowledge.ai_line import AILine
 
 
@@ -23,7 +23,7 @@ class TrackGeometryPoint:
     elevation_gradient: float
     width_left_m: float
     width_right_m: float
-    ai_distance_m: float
+    ai_distance_m: float | None
 
     @property
     def width_total_m(self) -> float:
@@ -40,6 +40,66 @@ class TrackGeometry:
     @property
     def waypoint_count(self) -> int:
         return len(self.points)
+
+    def at_progress(self, lap_pos: float) -> TrackGeometryPoint:
+        """Interpolate track geometry at normalized lap progress."""
+        if not math.isfinite(lap_pos) or not 0.0 <= lap_pos < 1.0:
+            raise ValueError("lap_pos must be finite and in [0, 1)")
+
+        if not self.points:
+            raise ValueError("track geometry contains no points")
+
+        target_distance = lap_pos * self.length_m
+
+        right_index = bisect_right(
+            self.points,
+            target_distance,
+            key=lambda point: point.distance_m,
+        )
+
+        left = self.points[right_index - 1] if right_index else self.points[0]
+
+        if right_index == len(self.points):
+            right = self.points[0]
+            right_distance = self.length_m
+        else:
+            right = self.points[right_index]
+            right_distance = right.distance_m
+
+        segment_length = right_distance - left.distance_m
+        fraction = (
+            (target_distance - left.distance_m) / segment_length
+            if segment_length > 0.0
+            else 0.0
+        )
+
+        def lerp(a: float, b: float) -> float:
+            return a + (b - a) * fraction
+
+        heading_delta = math.atan2(
+            math.sin(right.heading_rad - left.heading_rad),
+            math.cos(right.heading_rad - left.heading_rad),
+        )
+        heading = left.heading_rad + fraction * heading_delta
+        heading = math.atan2(math.sin(heading), math.cos(heading))
+
+        return TrackGeometryPoint(
+            index=left.index,
+            distance_m=target_distance,
+            ai_distance_m=None,
+            x=lerp(left.x, right.x),
+            elevation_m=lerp(left.elevation_m, right.elevation_m),
+            z=lerp(left.z, right.z),
+            heading_rad=heading,
+            curvature_per_m=lerp(
+                left.curvature_per_m, right.curvature_per_m
+            ),
+            elevation_gradient=lerp(
+                left.elevation_gradient, right.elevation_gradient
+            ),
+            width_left_m=lerp(left.width_left_m, right.width_left_m),
+            width_right_m=lerp(left.width_right_m, right.width_right_m),
+        )
 
 
 def _horizontal_distance(a, b) -> float:

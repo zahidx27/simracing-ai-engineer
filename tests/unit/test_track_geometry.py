@@ -209,3 +209,53 @@ def test_point_distance_uses_cumulative_horizontal_distance():
     ] == pytest.approx([0.0, 11.0, 22.0, 33.0])
 
     assert geometry.length_m == pytest.approx(40.0)
+
+def test_at_progress_interpolates_between_waypoints():
+    waypoints = [
+        make_waypoint(0, 0, 0, 0, y=0, side_left=4, side_right=6),
+        make_waypoint(1, 10, 0, 11, y=2, side_left=6, side_right=8),
+        make_waypoint(2, 10, 10, 22),
+        make_waypoint(3, 0, 10, 33),
+    ]
+    geometry = derive_track_geometry(make_line(waypoints))
+
+    point = geometry.at_progress(0.125)
+
+    assert point.distance_m == pytest.approx(5.0)
+    assert point.x == pytest.approx(5.0)
+    assert point.z == pytest.approx(0.0)
+    assert point.elevation_m == pytest.approx(1.0)
+    assert point.width_left_m == pytest.approx(5.0)
+    assert point.width_right_m == pytest.approx(7.0)
+    assert point.ai_distance_m is None
+
+
+def test_at_progress_wraps_across_finish_line():
+    waypoints = [
+        make_waypoint(0, 0, 0, 0),
+        make_waypoint(1, 10, 0, 10),
+        make_waypoint(2, 10, 10, 20),
+        make_waypoint(3, 0, 10, 30),
+    ]
+    geometry = derive_track_geometry(make_line(waypoints))
+
+    point = geometry.at_progress(0.875)
+
+    assert point.distance_m == pytest.approx(35.0)
+    assert point.x == pytest.approx(0.0)
+    assert point.z == pytest.approx(5.0)
+
+
+@pytest.mark.parametrize("lap_pos", [-0.01, 1.0, float("nan"), float("inf")])
+def test_at_progress_rejects_invalid_progress(lap_pos):
+    geometry = derive_track_geometry(
+        make_line([
+            make_waypoint(0, 0, 0, 0),
+            make_waypoint(1, 10, 0, 10),
+            make_waypoint(2, 10, 10, 20),
+        ])
+    )
+
+    with pytest.raises(ValueError, match="lap_pos"):
+        geometry.at_progress(lap_pos)
+    
