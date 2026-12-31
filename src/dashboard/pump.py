@@ -19,6 +19,7 @@ from src.dashboard.serialization import lap_event, session_event, telemetry_even
 from src.dashboard.state import DashboardState
 from src.knowledge.models import TrackInfo
 from src.processing.corner_coach import CornerCoach
+from src.processing.corner_phase import CornerPhaseDetector
 from src.processing.feature_extractor import FeatureExtractor
 from src.processing.message_queue import MessagePriority, MessageQueue, PriorityMessage
 from src.storage.session_recorder import SessionRecorder
@@ -141,6 +142,7 @@ async def run_session(
     tyres = TyreStrategy()
     coach = CornerCoach(track)
     feature_extractor = FeatureExtractor()
+    phase_detector = CornerPhaseDetector(track)
     msg_queue = MessageQueue(cooldown_s=6.0)
 
     # Engineer mode: Practice/Qualify/Race personality + per-lap message budget.
@@ -153,6 +155,16 @@ async def run_session(
     try:
         async for frame in source.stream(hz, max_frames=max_frames, on_error="skip"):
             features = feature_extractor.extract(frame)
+            phase_events = phase_detector.process(features)
+            for phase_event in phase_events:
+                hub.publish({
+                    "type": "corner_phase",
+                    "corner": phase_event.corner,
+                    "phase": phase_event.phase.value,
+                    "timestamp": phase_event.timestamp,
+                    "position": phase_event.position,
+                    "speed_kmh": round(phase_event.speed_mps * 3.6, 1),
+                })
             report = pipeline.process(frame)
             delta = pipeline.live_delta(frame)
             frames += 1

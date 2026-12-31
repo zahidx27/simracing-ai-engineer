@@ -42,6 +42,8 @@ async def test_run_session_publishes_session_and_telemetry() -> None:
     types = [m["type"] for m in messages]
     assert types[0] == "session"
     assert "telemetry" in types
+    phase_events = [m for m in messages if m["type"] == "corner_phase"]
+    assert any(m["phase"] == "turn_in" and m["corner"] == "Turn 1" for m in phase_events)
 
 
 async def test_run_session_throttles_telemetry() -> None:

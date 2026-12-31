@@ -174,7 +174,7 @@ class SharedMemoryTelemetrySource(TelemetrySource):
         self,
         *,
         opener: MapOpener | None = None,
-        clock: Callable[[], float] = time.monotonic,
+        clock: Callable[[], float] = time.perf_counter,
     ) -> None:
         self._opener = opener or open_windows_shared_memory
         self._clock = clock
@@ -192,6 +192,7 @@ class SharedMemoryTelemetrySource(TelemetrySource):
         self._last_packet_id: int | None = None
         self._first_packet_time: float | None = None
         self._last_packet_time: float | None = None
+        self._last_frame_timestamp: float | None = None
 
     @property
     def total_reads(self) -> int:
@@ -258,6 +259,14 @@ class SharedMemoryTelemetrySource(TelemetrySource):
         )
 
         timestamp = self._clock()
+
+        if self._last_frame_timestamp is not None and timestamp <= self._last_frame_timestamp:
+            raise TelemetrySourceError(
+                "non-increasing telemetry timestamp: "
+                f"{timestamp} <= {self._last_frame_timestamp}"
+            )
+
+        self._last_frame_timestamp = timestamp
 
         physics_model = physics_from_struct(physics)
         graphics_model = graphics_from_struct(graphics)

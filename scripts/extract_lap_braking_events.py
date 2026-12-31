@@ -1,4 +1,4 @@
-﻿from __future__ import annotations
+from __future__ import annotations
 
 import csv
 import math
@@ -206,7 +206,7 @@ def detect_events(samples: list[dict[str, Any]], sections: list[dict[str, Any]])
 
         if sustained_throttle_idx is not None:
             pre_throttle_candidates = [
-                i for i in range(end + 1, sustained_throttle_idx + 1)
+                i for i in range(end + 1, sustained_throttle_idx)
                 if speed[i] is not None
             ]
 
