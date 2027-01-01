@@ -31,11 +31,10 @@ class PriorityMessage:
     timestamp: float = field(compare=False)
     text: str = field(compare=False)
     corner: str | None = field(default=None, compare=False)
-    expires_at: float | None = field(default=None, Compare=False)
+    expires_at: float | None = field(default=None, compare=False)
 
 
 class MessageQueue:
-def test_expired_message_is_never_delivered() -> None:
     """Priority queue with a cooldown between non-critical messages.
 
     ``CRITICAL`` messages bypass the cooldown entirely. All other priorities
@@ -61,7 +60,7 @@ def test_expired_message_is_never_delivered() -> None:
         """
         if now is None:
             now = time.monotonic()
-        while self._heap and expires_at is not None and now > expires_at:
+        while self._heap and self._heap[0].expires_at is not None and now > self._heap[0].expires_at:
             heapq.heappop(self._heap)
         if not self._heap:
             return None
