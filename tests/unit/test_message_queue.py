@@ -55,3 +55,15 @@ def test_clear() -> None:
     q.clear()
     assert q.pending == 0
     assert q.pop(now=0.0) is None
+
+def test_expired_message_is_never_delivered() -> None:
+    q = MessageQueue(cooldown_s=5.0)
+    q.push(_msg(MessagePriority.NORMAL, "first"))
+    assert q.pop(now=0.0) is not None  # starts the cooldown
+    q.push(
+            PriorityMessage(
+                priority=MessagePriority.HIGH, timestamp=1.0, text="stale", expires_at=4.0
+                )
+            )
+    assert q.pop(now=2.0) is None  # still cooling down
+    assert q.pop(now=6.0) is None  # cooldown over, but too late to be useful 
