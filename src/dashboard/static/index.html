@@ -295,8 +295,9 @@ function feed(node){const f=$("feed");if(f.firstChild&&f.firstChild.className===
 function onAdvice(d){if(!d.messages||!d.messages.length)return;const c=document.createElement("div");c.className="card ai";c.innerHTML=`<div class="hd"><b>Engineer · Lap ${d.lap}</b><span>AI</span></div>`+d.messages.map(m=>`<div class="body">${m}</div>`).join("");feed(c)}
 function onStrategy(d){const c=document.createElement("div");c.className="card strategy";c.innerHTML=`<div class="hd"><b>Strategy · Lap ${d.lap}</b></div><div class="body">${d.fuel.message}</div><div class="body">${d.tyres.message}</div><div class="body">${d.pit.message}</div>`;feed(c)}
 function onCoaching(d){const c=document.createElement("div");c.className="card coaching";c.innerHTML=`<div class="body">${d.text}</div>`;feed(c)}
+function onCornerPhase(d){const c=document.createElement("div");c.className="card coaching";const h=document.createElement("div");h.className="hd";const b=document.createElement("b");b.textContent=`${d.corner} ? ${d.phase==="apex"?"APEX ESTIMATE":d.phase.toUpperCase()}`;h.appendChild(b);const body=document.createElement("div");body.className="body";body.textContent=`${d.speed_kmh.toFixed(1)} km/h`;c.append(h,body);feed(c)}
 function onMode(d){const e=$("emode");e.textContent=d.mode.toUpperCase();e.title=`${d.priority} — ${d.personality}`}
-ws.onmessage=e=>{const d=JSON.parse(e.data);({session:onSession,telemetry:onTelemetry,lap:onLap,advice:onAdvice,strategy:onStrategy,coaching:onCoaching,mode:onMode}[d.type]||(()=>{}))(d)};
+ws.onmessage=e=>{const d=JSON.parse(e.data);({session:onSession,telemetry:onTelemetry,lap:onLap,advice:onAdvice,strategy:onStrategy,coaching:onCoaching,corner_phase:onCornerPhase,mode:onMode}[d.type]||(()=>{}))(d)};
 setTimeout(()=>{mdpr=fit(mapCv);tdpr=fit(trCv);drawMap();drawTrace()},80);
 </script>
 </body>

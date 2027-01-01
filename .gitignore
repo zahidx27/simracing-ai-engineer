@@ -93,3 +93,16 @@ ollama-data/
 # Local TTS models and generated audio
 models/
 test_voice.py
+
+# Local telemetry and downloaded datasets
+/data/ai-track-engineer.db
+/data/sessions/
+data/reference/
+data/processed/
+
+# Local telemetry exports
+/sheeet.csv
+
+# Temporary patch and backup files
+*.bak
+.patch_*.py
