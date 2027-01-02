@@ -7,7 +7,6 @@ from src.processing.lap_trace import LapTrace
 from src.processing.message_queue import MessagePriority, PriorityMessage
 
 _FEEDBACK_LIFETIME_S = 4.0
-_WARNING_LIFETIME_S = 0.5
 _ENTRY_SPEED_MARGIN_KMH = 3.0
 
 class CornerCoach:
@@ -117,52 +116,3 @@ class CornerCoach:
                 expires_at=exit_timestamp + _FEEDBACK_LIFETIME_S,
             )
         ]
-
-    def _brake_check(
-        self,
-        position: float,
-        speed_kmh: float,
-        timestamp: float,
-    ) -> PriorityMessage | None:
-        assert self._reference is not None
-
-        next_corner = self._next_corner(position)
-        if next_corner is None:
-            return None
-
-        dist = next_corner.entry - position
-        if dist < 0:
-            dist += 1.0
-        if dist > 0.05:
-            return None
-
-        ref_speed = self._reference.speed_at(position)
-        diff = speed_kmh - ref_speed
-
-        if abs(diff) < 3.0 or diff <= 0:
-            return None
-
-        return PriorityMessage(
-            priority=MessagePriority.HIGH,
-            timestamp=timestamp,
-            text=(
-                f"Approaching {next_corner.name}: "
-                f"+{diff:.0f} km/h vs best — brake earlier"
-            ),
-            corner=next_corner.name,
-            expires_at=(timestamp + _WARNING_LIFETIME_S),
-        )
-
-    def _next_corner(self, position: float) -> Corner | None:
-        best = None
-        best_dist = 2.0
-
-        for corner in self._track.corners:
-            dist = corner.entry - position
-            if dist < 0:
-                dist += 1.0
-            if 0 < dist < best_dist:
-                best = corner
-                best_dist = dist
-
-        return best
