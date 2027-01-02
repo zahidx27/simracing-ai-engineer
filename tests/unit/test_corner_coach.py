@@ -43,20 +43,66 @@ def test_no_feedback_within_threshold() -> None:
     msgs = coach.process(position=0.25, speed_kmh=150, elapsed_s=20.1, timestamp=11.1)
     assert msgs == []
 
-
-def test_brake_warning_when_too_fast() -> None:
-    # Build a reference with a slow speed at position 0.08 (just before T1 entry).
-    trace = LapTrace(1, [(0.0, 0.0, 200.0), (0.08, 8.0, 100.0), (1.0, 100.0, 200.0)])
+def _t1_message(entry_speed: float, exit_time: float) -> str:
+    """Enter T1 at t=2 s and leave at exit_time; the reference takes 10 s."""
     coach = CornerCoach(_TRACK)
-    coach.set_reference(trace)
-    # Car is at 0.08 going 140 km/h vs reference 100 -> brake earlier.
-    msgs = coach.process(position=0.08, speed_kmh=140.0, elapsed_s=8.0, timestamp=1.0)
-    assert any("brake earlier" in m.text for m in msgs)
-    assert msgs[0].priority is MessagePriority.HIGH
-    assert msgs[0].expires_at == 1.5
+    coach.set_reference(_linear_trace())  # 150 km/h everywhere
+    coach.process(position=0.10, speed_kmh=entry_speed, elapsed_s=0.0, timestamp=2.0)
+    msgs = coach.process(position=0.20, speed_kmh=150.0, elapsed_s=0.0, timestamp=exit_time)
+    assert len(msgs) == 1
+    return msgs[0].text
+
+
+def test_overshooting_a_corner_suggests_braking_earlier() -> None:
+    text = _t1_message(entry_speed=160.0, exit_time=12.4)
+    assert "lost 0.40s" in text
+    assert "10 km/h faster" in text
+    assert "braking earlier" in text
+
+
+def test_faster_entry_that_gains_time_is_not_criticised() -> None:
+    text = _t1_message(entry_speed=160.0, exit_time=11.6)
+    assert "gained 0.40s" in text
+    assert "braking" not in text
+
+
+def test_lost_time_at_the_same_entry_speed_does_not_blame_braking() -> None:
+    text = _t1_message(entry_speed=150.0, exit_time=12.4)
+    assert "lost 0.40s" in text
+    assert "braking" not in text
 
 
 def test_no_coaching_without_reference() -> None:
     coach = CornerCoach(_TRACK)
     msgs = coach.process(position=0.15, speed_kmh=100, elapsed_s=15.0, timestamp=1.0)
     assert msgs == []
+    
+def test_overshooting_a_corner_suggests_braking_earlier() -> None:
+    coach = CornerCoach(_TRACK)
+    coach.set_reference(_linear_trace())  # 150 km/h everywhere, 10 s through T1
+    coach.process(position=0.10, speed_kmh=160.0, elapsed_s=0.0, timestamp=2.0)
+    msgs = coach.process(position=0.20, speed_kmh=150.0, elapsed_s=0.0, timestamp=12.4)
+    assert len(msgs) == 1
+    assert "lost 0.40s" in msgs[0].text
+    assert "10 km/h faster" in msgs[0].text
+    assert "braking earlier" in msgs[0].text
+    
+def test_overshooting_a_corner_suggests_braking_earlier() -> None:
+    coach = CornerCoach(_TRACK)
+    coach.set_reference(_linear_trace())  # 150 km/h everywhere, 10 s through T1
+    coach.process(position=0.10, speed_kmh=160.0, elapsed_s=0.0, timestamp=2.0)
+    msgs = coach.process(position=0.20, speed_kmh=150.0, elapsed_s=0.0, timestamp=12.4)
+    assert len(msgs) == 1
+    assert "lost 0.40s" in msgs[0].text
+    assert "10 km/h faster" in msgs[0].text
+    assert "braking earlier" in msgs[0].text
+    
+def test_overshooting_a_corner_suggests_braking_earlier() -> None:
+    coach = CornerCoach(_TRACK)
+    coach.set_reference(_linear_trace())  # 150 km/h everywhere, 10 s through T1
+    coach.process(position=0.10, speed_kmh=160.0, elapsed_s=0.0, timestamp=2.0)
+    msgs = coach.process(position=0.20, speed_kmh=150.0, elapsed_s=0.0, timestamp=12.4)
+    assert len(msgs) == 1
+    assert "lost 0.40s" in msgs[0].text
+    assert "10 km/h faster" in msgs[0].text
+    assert "braking earlier" in msgs[0].text

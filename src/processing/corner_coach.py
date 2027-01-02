@@ -8,6 +8,7 @@ from src.processing.message_queue import MessagePriority, PriorityMessage
 
 _FEEDBACK_LIFETIME_S = 4.0
 _WARNING_LIFETIME_S = 0.5
+_ENTRY_SPEED_MARGIN_KMH = 3.0
 
 class CornerCoach:
     """Emit per-corner feedback from the live telemetry stream."""
@@ -18,6 +19,7 @@ class CornerCoach:
         self._last_corner: Corner | None = None
         self._corner_entry_timestamp: float | None = None
         self._reference: LapTrace | None = None
+        self._entry_speed_excess_kmh = 0.0
 
     def set_reference(self, trace: LapTrace) -> None:
         """Update the reference (personal best) trace."""
@@ -57,15 +59,11 @@ class CornerCoach:
                 )
             self._corner_entry_timestamp = None
 
-        # Record the actual entry time when crossing into a corner.
+        # Record the entry time and speed when crossing into a corner.
         if corner_changed and current_corner is not None:
             self._corner_entry_timestamp = timestamp
-
-        # Brake prediction only applies while approaching a corner.
-        if current_corner is None and self._reference is not None:
-            msg = self._brake_check(position, speed_kmh, timestamp)
-            if msg is not None:
-                messages.append(msg)
+            if self._reference is not None:
+                self._entry_speed_excess_kmh = speed_kmh - self._reference.speed_at(position)
 
         self._last_corner = current_corner
         return messages
@@ -107,13 +105,16 @@ class CornerCoach:
             return []
 
         direction = "lost" if delta > 0 else "gained"
+        text = f"[{corner.name}] {direction} {abs(delta):.2f}s vs best"
+        if delta > 0 and self._entry_speed_excess_kmh >= _ENTRY_SPEED_MARGIN_KMH:
+            text += f", entered {self._entry_speed_excess_kmh:.0f} km/h faster. Try braking earlier"
         return [
             PriorityMessage(
                 priority=MessagePriority.NORMAL,
                 timestamp=exit_timestamp,
-                text=f"[{corner.name}] {direction} {abs(delta):.2f}s vs best",
+                text=text,
                 corner=corner.name,
-                expires_at=(exit_timestamp + _FEEDBACK_LIFETIME_S),
+                expires_at=exit_timestamp + _FEEDBACK_LIFETIME_S,
             )
         ]
 

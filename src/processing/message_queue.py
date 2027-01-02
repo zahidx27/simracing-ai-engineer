@@ -60,7 +60,11 @@ class MessageQueue:
         """
         if now is None:
             now = time.monotonic()
-        while self._heap and self._heap[0].expires_at is not None and now > self._heap[0].expires_at:
+        while (
+            self._heap 
+            and self._heap[0].expires_at is not None 
+            and now > self._heap[0].expires_at:
+        ):
             heapq.heappop(self._heap)
         if not self._heap:
             return None

@@ -66,4 +66,4 @@ def test_expired_message_is_never_delivered() -> None:
                 )
             )
     assert q.pop(now=2.0) is None  # still cooling down
-    assert q.pop(now=6.0) is None  # cooldown over, but too late to be useful 
+    assert q.pop(now=6.0) is None  # cooldown over, but too late to be useful
