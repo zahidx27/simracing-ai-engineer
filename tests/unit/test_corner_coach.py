@@ -32,6 +32,7 @@ def test_post_corner_feedback_on_exit() -> None:
     assert len(msgs) == 1
     assert "T1" in msgs[0].text
     assert "lost" in msgs[0].text
+    assert msgs[0].expires_at == 20.0
 
 
 def test_no_feedback_within_threshold() -> None:
@@ -52,10 +53,10 @@ def test_brake_warning_when_too_fast() -> None:
     msgs = coach.process(position=0.08, speed_kmh=140.0, elapsed_s=8.0, timestamp=1.0)
     assert any("brake earlier" in m.text for m in msgs)
     assert msgs[0].priority is MessagePriority.HIGH
+    assert msgs[0].expires_at == 1.5
 
 
 def test_no_coaching_without_reference() -> None:
     coach = CornerCoach(_TRACK)
     msgs = coach.process(position=0.15, speed_kmh=100, elapsed_s=15.0, timestamp=1.0)
     assert msgs == []
-

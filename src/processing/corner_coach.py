@@ -6,6 +6,8 @@ from src.knowledge.models import Corner, TrackInfo
 from src.processing.lap_trace import LapTrace
 from src.processing.message_queue import MessagePriority, PriorityMessage
 
+_FEEDBACK_LIFETIME_S = 4.0
+_WARNING_LIFETIME_S = 0.5
 
 class CornerCoach:
     """Emit per-corner feedback from the live telemetry stream."""
@@ -111,6 +113,7 @@ class CornerCoach:
                 timestamp=exit_timestamp,
                 text=f"[{corner.name}] {direction} {abs(delta):.2f}s vs best",
                 corner=corner.name,
+                expires_at=(exit_timestamp + _FEEDBACK_LIFETIME_S),
             )
         ]
 
@@ -146,6 +149,7 @@ class CornerCoach:
                 f"+{diff:.0f} km/h vs best — brake earlier"
             ),
             corner=next_corner.name,
+            expires_at=(timestamp + _WARNING_LIFETIME_S),
         )
 
     def _next_corner(self, position: float) -> Corner | None:
